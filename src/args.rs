@@ -2,7 +2,7 @@ use crate::Logger;
 use crate::pia_fasta::HaplotypePair;
 use crate::read_vcf::sample_names_from_vcf_header;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::io;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
@@ -151,6 +151,78 @@ enum Command {
         #[arg(short = 'v', long, value_name = "VCF")]
         vcf: String,
     },
+
+    /// Make one consensus FASTA per VCF sample using a reference FASTA.
+    #[command(
+        name = "vcf2fa",
+        disable_help_flag = true,
+        arg_required_else_help = true,
+        after_help = "Example:\n  HaplotypeTools vcf2fa -v first.vcf,second.vcf -r reference.fasta"
+    )]
+    VcfToFasta {
+        #[command(flatten)]
+        inputs: ConsensusInputs,
+        /// Print help.
+        #[arg(long, action = clap::ArgAction::Help)]
+        help: Option<bool>,
+    },
+}
+
+#[derive(clap::Args, Debug)]
+pub struct ConsensusInputs {
+    /// One or more comma-separated VCFs with sample genotypes.
+    #[arg(
+        short = 'v',
+        long = "vcf",
+        value_name = "VCF",
+        value_delimiter = ',',
+        required = true
+    )]
+    pub vcfs: Vec<PathBuf>,
+    /// Reference FASTA matching the VCF coordinates.
+    #[arg(short = 'r', long = "reference_fasta", value_name = "FASTA")]
+    pub reference: PathBuf,
+    /// Include homozygous indels.
+    #[arg(short = 'i', long, action = clap::ArgAction::Set, value_parser = parse_yes_no, default_value = "n", value_name = "y|n")]
+    pub include_indels: bool,
+    /// Include heterozygous calls where neither allele is the reference.
+    #[arg(short = 'h', long, action = clap::ArgAction::Set, value_parser = parse_yes_no, default_value = "y", value_name = "y|n")]
+    pub include_alt_hets: bool,
+    /// Use IUPAC ambiguity codes (a) or the first called allele (f).
+    #[arg(short = 'a', long, value_enum, default_value = "f")]
+    pub heterozygotes: Heterozygotes,
+    /// Character for missing or ambiguous calls.
+    #[arg(short = 'n', long, value_parser = parse_ambiguous_base, default_value = "N", value_name = "BASE")]
+    pub ambiguous_base: u8,
+    /// Restrict output to this reference contig.
+    #[arg(short = 's', long)]
+    pub contig: Option<String>,
+    /// Restrict output to this sample across the input VCFs.
+    #[arg(short = 't', short_alias = 'u', long)]
+    pub sample: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum Heterozygotes {
+    #[value(name = "f")]
+    First,
+    #[value(name = "a")]
+    Ambiguity,
+}
+
+fn parse_yes_no(value: &str) -> Result<bool, String> {
+    match value {
+        "y" => Ok(true),
+        "n" => Ok(false),
+        _ => Err("expected y or n".to_owned()),
+    }
+}
+
+fn parse_ambiguous_base(value: &str) -> Result<u8, String> {
+    match *value.as_bytes() {
+        [base] if base.is_ascii_alphabetic() || matches!(base, b'?' | b'-' | b'.') => Ok(base),
+        _ => Err("expected a single ASCII letter, ?, -, or .".to_owned()),
+    }
 }
 
 #[derive(clap::Args, Debug)]
@@ -317,6 +389,7 @@ pub struct Args {
     haplotype_2: Vec<PathBuf>,
     consensus_genomes: Option<PathBuf>,
     output_dir: PathBuf,
+    consensus_fasta: Option<ConsensusInputs>,
     pub phase: PhaseOptions,
     pub pia: PiaOptions,
     pub fasta: FastaOptions,
@@ -416,6 +489,10 @@ impl From<Cli> for Args {
                 args.step = Some(IdentifyCrossovers);
                 args.vcf = Some(vcf);
             }
+            Command::VcfToFasta { inputs, .. } => {
+                args.step = Some(VcfToFasta);
+                args.consensus_fasta = Some(inputs);
+            }
         }
         args
     }
@@ -429,16 +506,18 @@ pub enum HaplotypeToolsStep {
     PiaToFasta,
     HaplotypePlacer,
     IdentifyCrossovers,
+    VcfToFasta,
 }
 
 impl HaplotypeToolsStep {
     pub fn output_dir(self, run_dir: &Path) -> PathBuf {
         let folder = match self {
-            HaplotypeToolsStep::PhaseVcf => "haplotypetools_step1-phase-vcf",
-            HaplotypeToolsStep::PhasedVcfToPia => "haplotypetools_step2-phased-vcf-to-pia",
-            HaplotypeToolsStep::PiaToFasta => "haplotypetools_step3-pia-to-fasta",
-            HaplotypeToolsStep::HaplotypePlacer => "haplotypetools_step4-haplotype-placer",
-            HaplotypeToolsStep::IdentifyCrossovers => "haplotypetools_step5-identify-crossovers",
+            HaplotypeToolsStep::PhaseVcf => "haplotypetools-phase",
+            HaplotypeToolsStep::PhasedVcfToPia => "haplotypetools-vcf2pia",
+            HaplotypeToolsStep::PiaToFasta => "haplotypetools-pia2fa",
+            HaplotypeToolsStep::HaplotypePlacer => "haplotypetools-hp",
+            HaplotypeToolsStep::IdentifyCrossovers => "haplotypetools-xo",
+            HaplotypeToolsStep::VcfToFasta => "haplotypetools-vcf2fa",
         };
         run_dir.join(folder)
     }
@@ -457,6 +536,7 @@ pub struct ValidatedInputs<'a> {
     pub pia_files: Vec<&'a Path>,
     pub placement: Option<PlacementInputs<'a>>,
     pub crossovers: Option<&'a str>,
+    pub consensus_fasta: Option<&'a ConsensusInputs>,
 }
 
 pub struct PhaseInputs<'a> {
@@ -581,6 +661,7 @@ pub fn validate_input_files<'a>(
         pia_files,
         placement,
         crossovers,
+        consensus_fasta: args.consensus_fasta.as_ref(),
     })
 }
 

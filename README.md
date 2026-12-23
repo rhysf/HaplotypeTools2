@@ -39,19 +39,20 @@ Step 5. Run `HaplotypeTools` to list commands or
 `--output_dir` sets the output directory for the run (default
 `haplotypetools_output`). If that name already exists, the run uses the next
 available name, such as `haplotypetools_output2` or `haplotypetools_output3`.
-The step folders and filenames follow the same naming rules in each run.
+The command folders and filenames follow the same naming rules in each run.
 
 | Folder | Files |
 | --- | --- |
-| `haplotypetools_step1-phase-vcf` | Phased VCF, site and haplotype summary, and combined agreement tally |
-| `haplotypetools_step2-phased-vcf-to-pia` | Region tables and summaries for Phased in Any (`-p-1`) and Phased in All (`-p-2`) |
-| `haplotypetools_step3-pia-to-fasta` | Paired `_1.fasta` and `_2.fasta` files for each sample and PIA table |
-| `haplotypetools_step4-haplotype-placer` | Alignments, Newick trees, and placement reports in a folder per FASTA pair. With `-r`, also a window table, R script, and PDF when `Rscript` is available |
-| `haplotypetools_step5-identify-crossovers` | Pairwise summary, shared markers, and candidate crossover intervals and classifications |
+| `haplotypetools-phase` | Phased VCF, site and haplotype summary, and combined agreement tally |
+| `haplotypetools-vcf2pia` | Region tables and summaries for Phased in Any (`-p-1`) and Phased in All (`-p-2`) |
+| `haplotypetools-pia2fa` | Paired `_1.fasta` and `_2.fasta` files for each sample and PIA table |
+| `haplotypetools-hp` | Alignments, Newick trees, and placement reports in a folder per FASTA pair. With `-r`, also a window table, R script, and PDF when `Rscript` is available |
+| `haplotypetools-xo` | Pairwise summary, shared markers, and candidate crossover intervals and classifications |
+| `haplotypetools-vcf2fa` | One reference-based consensus FASTA per VCF sample and a placement manifest |
 
 The terminal prints the phasing summary and length histogram, both PIA
 summaries, and each nearest-relatives summary. Use `-k` to retain phasing
-intermediates in the Step 1 folder's `tmp/` directory.
+intermediates in the `haplotypetools-phase/tmp/` directory.
 
 ## Run a step on its own
 
@@ -107,10 +108,35 @@ HaplotypeTools xo -v multisample.phased.vcf
 just phasing and crossover analysis, run `phase` first, then pass its
 output VCF to `xo`.
 
-`Pairwise-Summary.tab` maps the numbered pair folders to their sample names
-and source VCFs. Within each pair, `Phase-Positions-Refined.tab` reports
+Pair folders use the sample names, for example `sampleA_vs_sampleB`.
+Repeated names receive numbered suffixes in input order. `samples.txt` maps
+the names used in the output to their input VCFs, including the original VCFs
+when running `all`. `Pairwise-Summary.tab` reports counts for each pair.
+Within each pair, `Phase-Positions-Refined.tab` reports
 one-based intervals between markers where the relative allele orientation
 switches inside overlapping phase groups. Switches less than 1,000 bp apart
 in the same overlap are labelled likely gene conversion. Other switches
 with at least three comparable markers on each side within 10,000 bp of
 the right marker are labelled meiosis candidates. The rest are unresolved.
+
+## Make consensus FASTAs from VCFs
+
+`vcf2fa` accepts one or more comma-separated VCFs with haploid or diploid
+genotypes and a shared matching reference FASTA. It writes one
+`<vcf>-<sample>-consensus.fasta` per sample, with numbered suffixes on repeated
+sample names. One combined `Name_Type_Location_consensus_genomes.tab` lists
+the FASTAs for `hp -n`. Leave indels off for placement to retain reference
+coordinates.
+
+```bash
+HaplotypeTools vcf2fa -v first.vcf,second.vcf -r reference.fasta
+HaplotypeTools vcf2fa -v calls.vcf -r reference.fasta -i y -a a -t sampleA -s chr1
+```
+
+Use `-i y` to include homozygous indels, `-h n` to skip heterozygous calls
+with two non-reference alleles, and `-a a` to use IUPAC ambiguity codes
+instead of taking the first allele. Heterozygous indels retain the
+reference. Spanning-deletion alleles (`*`) are handled by their upstream
+record. `-n` sets the character for missing calls (default `N`).
+Use `-s` for a single contig and `-t` to select a sample name across the VCFs.
+Run `HaplotypeTools vcf2fa --help` for all options.

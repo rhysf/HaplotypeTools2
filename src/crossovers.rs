@@ -1,5 +1,6 @@
+use crate::args::SampleInput;
 use crate::logger::Logger;
-use crate::output_files::create_numbered_dir;
+use crate::output_files::{create_numbered_dir, sample_labels};
 use crate::read_vcf::{PhasedCall, PhasedInput, is_sequence};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
@@ -22,6 +23,7 @@ struct Site {
 struct Sample<'a> {
     name: String,
     source: &'a Path,
+    original_source: &'a Path,
     // None marks a position with conflicting phased heterozygous calls.
     contigs: BTreeMap<String, BTreeMap<u64, Option<Site>>>,
 }
@@ -142,7 +144,12 @@ impl std::fmt::Display for Counts {
     }
 }
 
-pub fn run(output_dir: &Path, paths: &[&Path], logger: &Logger) -> io::Result<()> {
+pub fn run(
+    output_dir: &Path,
+    paths: &[&Path],
+    original_samples: Option<&[SampleInput<'_>]>,
+    logger: &Logger,
+) -> io::Result<()> {
     let mut seen = HashSet::new();
     let mut inputs = Vec::new();
     for path in paths {
@@ -166,15 +173,42 @@ pub fn run(output_dir: &Path, paths: &[&Path], logger: &Logger) -> io::Result<()
         ));
     }
 
+    if original_samples.is_some_and(|samples| samples.len() != sample_count) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Phased VCF sample count differs from the phasing inputs",
+        ));
+    }
+
+    let names: Vec<_> = match original_samples {
+        Some(samples) => samples
+            .iter()
+            .map(|sample| sample.sample_name.as_str())
+            .collect(),
+        None => inputs
+            .iter()
+            .flat_map(|input| input.samples.iter().map(String::as_str))
+            .collect(),
+    };
+    let mut labels = sample_labels(&names).into_iter();
+
     let mut samples = Vec::with_capacity(sample_count);
     for input in inputs {
         let start = samples.len();
         let selected = vec![true; input.samples.len()];
-        samples.extend(input.samples.iter().map(|name| Sample {
-            name: name.clone(),
-            source: input.path,
-            contigs: BTreeMap::new(),
-        }));
+        samples.extend(
+            labels
+                .by_ref()
+                .take(selected.len())
+                .enumerate()
+                .map(|(index, name)| Sample {
+                    name,
+                    source: input.path,
+                    original_source: original_samples
+                        .map_or(input.path, |samples| Path::new(samples[start + index].vcf)),
+                    contigs: BTreeMap::new(),
+                }),
+        );
         input.visit_calls(&selected, |index, call| {
             samples[start + index].add_call(call)
         })?;
@@ -193,7 +227,29 @@ pub fn run(output_dir: &Path, paths: &[&Path], logger: &Logger) -> io::Result<()
     Ok(())
 }
 
+fn tsv_path(path: &Path) -> String {
+    path.display()
+        .to_string()
+        .replace('\\', "\\\\")
+        .replace('\t', "\\t")
+        .replace('\r', "\\r")
+        .replace('\n', "\\n")
+}
+
 fn write_pairs(samples: &[Sample<'_>], run_dir: &Path, logger: &Logger) -> io::Result<()> {
+    let samples_path = run_dir.join("samples.txt");
+    let mut sample_map = BufWriter::new(File::create(&samples_path)?);
+    writeln!(sample_map, "Sample\tVCF")?;
+    for sample in samples {
+        writeln!(
+            sample_map,
+            "{}\t{}",
+            sample.name,
+            tsv_path(sample.original_source)
+        )?;
+    }
+    sample_map.flush()?;
+
     let summary_path = run_dir.join("Pairwise-Summary.tab");
     let mut summary = BufWriter::new(File::create(&summary_path)?);
     let header = format!("Pair\tSample_1\tSample_2\tVCF_1\tVCF_2\t{COUNTS_HEADER}");
@@ -205,17 +261,20 @@ fn write_pairs(samples: &[Sample<'_>], run_dir: &Path, logger: &Logger) -> io::R
         samples.len()
     ));
     for (i, first) in samples.iter().enumerate() {
-        for (j, second) in samples.iter().enumerate().skip(i + 1) {
-            let pair = format!("sample-{}_vs_sample-{}", i + 1, j + 1);
-            let pair_dir = run_dir.join(&pair);
-            fs::create_dir(&pair_dir)?;
+        for second in &samples[i + 1..] {
+            let pair = format!("{}_vs_{}", first.name, second.name);
+            let pair_dir = create_numbered_dir(run_dir, &pair)?;
+            let pair = pair_dir
+                .file_name()
+                .expect("pair directory has a name")
+                .to_string_lossy();
             let counts = compare_pair(first, second, &pair_dir)?;
             let row = format!(
                 "{pair}\t{}\t{}\t{}\t{}\t{counts}",
                 first.name,
                 second.name,
-                first.source.display(),
-                second.source.display(),
+                tsv_path(first.source),
+                tsv_path(second.source),
             );
             writeln!(summary, "{row}")?;
             fs::write(
@@ -223,7 +282,7 @@ fn write_pairs(samples: &[Sample<'_>], run_dir: &Path, logger: &Logger) -> io::R
                 format!("{header}\n{row}\n"),
             )?;
             logger.information(&format!(
-                "{} vs {} ({pair}): {} phase switches ({} meiosis candidates, {} likely gene conversion, {} unresolved)",
+                "{} vs {}: {} phase switches ({} meiosis candidates, {} likely gene conversion, {} unresolved)",
                 first.name, second.name, counts.switches, counts.meiosis, counts.conversion, counts.unresolved,
             ));
         }

@@ -21,6 +21,7 @@ mod read_bam;
 mod read_fasta;
 mod read_vcf;
 mod validate_phase;
+mod vcf_fasta;
 
 use args::{Args, HaplotypeToolsStep, ValidatedInputs, phased_vcf_paths, validate_input_files};
 use logger::Logger;
@@ -55,7 +56,7 @@ fn run_steps(
     let mut pia_tables = None;
     let mut haplotypes = None;
 
-    if let Some(phase) = inputs.phase {
+    if let Some(phase) = &inputs.phase {
         announce(logger, 1, "phase-vcf");
         for sample in &phase.samples {
             logger.information(&format!(
@@ -118,7 +119,16 @@ fn run_steps(
     if let Some(vcf_list) = inputs.crossovers {
         announce(logger, 5, "identify-crossovers");
         let vcfs = phased_vcf_paths(vcf_list, phased_vcf.as_deref());
-        crossovers::run(&IdentifyCrossovers.output_dir(run_dir), &vcfs, logger)?;
+        crossovers::run(
+            &IdentifyCrossovers.output_dir(run_dir),
+            &vcfs,
+            inputs.phase.as_ref().map(|phase| phase.samples.as_slice()),
+            logger,
+        )?;
+    }
+
+    if let Some(consensus) = inputs.consensus_fasta {
+        vcf_fasta::run(consensus, &VcfToFasta.output_dir(run_dir), logger)?;
     }
 
     Ok(())
