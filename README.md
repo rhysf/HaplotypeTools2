@@ -46,7 +46,7 @@ The command folders and filenames follow the same naming rules in each run.
 | `haplotypetools-phase` | Phased VCF, site and haplotype summary, and combined agreement tally |
 | `haplotypetools-vcf2pia` | Region tables and summaries for Phased in Any (`-p-1`) and Phased in All (`-p-2`) |
 | `haplotypetools-pia2fa` | Paired `_1.fasta` and `_2.fasta` files for each sample and PIA table |
-| `haplotypetools-hp` | Alignments, Newick trees, and placement reports in a folder per FASTA pair. With `-r`, also a window table, R script, and PDF when `Rscript` is available |
+| `haplotypetools-hp` | Placement reports prefixed with the FASTA pair name. Alignments and Newick trees stay in a subfolder per pair. With `-r`, also a window table, R script, and PDF when `Rscript` is available |
 | `haplotypetools-xo` | Pairwise summary, shared markers, and candidate crossover intervals and classifications |
 | `haplotypetools-vcf2fa` | One reference-based consensus FASTA per VCF sample and a placement manifest |
 

@@ -9,6 +9,13 @@ use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const DETAILS: &str = "HaplotypeTools_details.tab";
+const RELATIVES_SUMMARY: &str = "HaplotypeTools_relatives_summary.tab";
+const CLADE_SUMMARY: &str = "HaplotypeTools_clade_summary.tab";
+const WINDOWS: &str = "HaplotypeTools_windows.tab";
+const PLOT_SCRIPT: &str = "windows_plot-for-Haplotypes.R";
+const PLOT_PDF: &str = "windows_plot-for-Haplotypes.pdf";
+
 struct Region {
     id: String,
     contig: String,
@@ -98,7 +105,7 @@ pub fn run(
     for (pair, regions) in pairs.iter().zip(&jobs) {
         let basename = pair.first.file_name().unwrap_or_default().to_string_lossy();
         let stem = basename.strip_suffix("_1.fasta").unwrap_or(&basename);
-        let output = create_output(output_dir, &format!("{stem}-placement"))?;
+        let (output, prefix) = create_output(output_dir, stem)?;
         let result = (|| {
             let mut placements = Vec::new();
             for region in regions {
@@ -110,8 +117,15 @@ pub fn run(
             let relatives = write_reports(&output, &placements, clades.as_ref())?;
             if let Some(lengths) = &window_lengths {
                 write_windows(&output, &placements, clades.as_ref(), window_size, lengths)?;
-                write_window_figure(&output, args.placer.placer_plot_scale.get(), logger)?;
+                let final_script = output_dir.join(format!("{prefix}-{PLOT_SCRIPT}"));
+                write_window_figure(
+                    &output,
+                    &final_script,
+                    args.placer.placer_plot_scale.get(),
+                    logger,
+                )?;
             }
+            publish_reports(&output, output_dir, &prefix, logger)?;
             Ok::<_, io::Error>(relatives)
         })();
         let relatives = result.inspect_err(|_| {
@@ -122,10 +136,14 @@ pub fn run(
                 ));
             }
         })?;
+        let pdf = output_dir.join(format!("{prefix}-{PLOT_PDF}"));
+        if pdf.is_file() {
+            logger.information(&format!("Wrote placement plot to {}", pdf.display()));
+        }
         logger.information(&format!(
             "{}\n{}",
-            output
-                .join("HaplotypeTools_relatives_summary.tab")
+            output_dir
+                .join(format!("{prefix}-{RELATIVES_SUMMARY}"))
                 .display(),
             relatives.trim_end()
         ));
@@ -444,7 +462,7 @@ fn write_reports(
     placements: &[Placement<'_>],
     clades: Option<&Clades>,
 ) -> io::Result<String> {
-    let mut details = BufWriter::new(File::create_new(output.join("HaplotypeTools_details.tab"))?);
+    let mut details = BufWriter::new(File::create_new(output.join(DETAILS))?);
     write!(
         details,
         "HaplotypeName\tContig\tStart\tStop\tHap1_relative\tHap2_relative"
@@ -491,15 +509,10 @@ fn write_reports(
             percent(bases)
         ));
     }
-    fs::write(
-        output.join("HaplotypeTools_relatives_summary.tab"),
-        &relatives,
-    )?;
+    fs::write(output.join(RELATIVES_SUMMARY), &relatives)?;
 
     if clades.is_some() {
-        let mut summary = BufWriter::new(File::create_new(
-            output.join("HaplotypeTools_clade_summary.tab"),
-        )?);
+        let mut summary = BufWriter::new(File::create_new(output.join(CLADE_SUMMARY))?);
         writeln!(
             summary,
             "Clade\tTotal nt\thaplotype clades (nt)\thaplotype clades (%)"
@@ -543,7 +556,7 @@ fn write_windows(
         }
     }
 
-    let mut writer = BufWriter::new(File::create_new(output.join("HaplotypeTools_windows.tab"))?);
+    let mut writer = BufWriter::new(File::create_new(output.join(WINDOWS))?);
     writeln!(
         writer,
         "Contig\tWindow_Start\tWindow_Stop\tRunning_Position\tHap1\tHap2"
@@ -565,10 +578,14 @@ fn write_windows(
     writer.flush()
 }
 
-fn write_window_figure(output: &Path, scale: usize, logger: &Logger) -> io::Result<()> {
-    let script_name = "windows_plot-for-Haplotypes.R";
-    let script = output.join(script_name);
-    let pdf = output.join("windows_plot-for-Haplotypes.pdf");
+fn write_window_figure(
+    output: &Path,
+    final_script: &Path,
+    scale: usize,
+    logger: &Logger,
+) -> io::Result<()> {
+    let script = output.join(PLOT_SCRIPT);
+    let pdf = output.join(PLOT_PDF);
     let mut file = File::create_new(&script)?;
     writeln!(file, "width_scale <- {scale}")?;
     file.write_all(include_bytes!("placement_plot.R"))?;
@@ -576,26 +593,24 @@ fn write_window_figure(output: &Path, scale: usize, logger: &Logger) -> io::Resu
 
     let render = Command::new("Rscript")
         .arg("--vanilla")
-        .arg(script_name)
+        .arg(PLOT_SCRIPT)
         .current_dir(output)
         .output();
     match render {
-        Ok(result) if result.status.success() && pdf.is_file() => {
-            logger.information(&format!("Wrote placement plot to {}", pdf.display()));
-        }
+        Ok(result) if result.status.success() && pdf.is_file() => {}
         Ok(result) => {
             let _ = fs::remove_file(&pdf);
             logger.warning(&format!(
                 "Rscript did not produce the placement plot ({}). Saved script in '{}'. {}",
                 result.status,
-                script.display(),
+                final_script.display(),
                 String::from_utf8_lossy(&result.stderr).trim()
             ));
         }
         Err(error) => {
             logger.warning(&format!(
                 "Could not run Rscript ({error}). Saved placement plot script in '{}'.",
-                script.display()
+                final_script.display()
             ));
         }
     }
@@ -609,20 +624,60 @@ fn top_label<'a>(votes: &BTreeMap<&'a str, u128>) -> &'a str {
         .map_or("NA", |(&name, _)| name)
 }
 
-fn create_output(root: &Path, name: &str) -> io::Result<PathBuf> {
+fn create_output(root: &Path, stem: &str) -> io::Result<(PathBuf, String)> {
+    // The summary suffix needs the most space in a filesystem filename.
+    const MAX_PREFIX_BYTES: usize = 255 - RELATIVES_SUMMARY.len() - 1;
     let mut attempt = 1;
     loop {
-        let path = if attempt == 1 {
-            root.join(name)
+        let suffix = if attempt == 1 {
+            String::new()
         } else {
-            root.join(format!("{name}-{attempt}"))
+            format!("-{attempt}")
         };
+        let limit = stem.len().min(MAX_PREFIX_BYTES - suffix.len());
+        let mut end = limit;
+        while !stem.is_char_boundary(end) {
+            end -= 1;
+        }
+        let prefix = format!("{}{suffix}", &stem[..end]);
+        let path = root.join(format!("{prefix}-placement"));
         match fs::create_dir(&path) {
-            Ok(()) => return Ok(path),
+            Ok(()) => return Ok((path, prefix)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => attempt += 1,
             Err(error) => return Err(error),
         }
     }
+}
+
+fn publish_reports(source: &Path, output: &Path, prefix: &str, logger: &Logger) -> io::Result<()> {
+    let mut published = Vec::new();
+    let result = (|| {
+        for name in [
+            DETAILS,
+            RELATIVES_SUMMARY,
+            CLADE_SUMMARY,
+            WINDOWS,
+            PLOT_SCRIPT,
+            PLOT_PDF,
+        ] {
+            let staged = source.join(name);
+            if staged.try_exists()? {
+                let path = output.join(format!("{prefix}-{name}"));
+                fs::hard_link(&staged, &path)?;
+                published.push(path);
+                fs::remove_file(staged)?;
+            }
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        for path in published {
+            if let Err(error) = fs::remove_file(&path) {
+                logger.warning(&format!("Could not remove '{}': {error}", path.display()));
+            }
+        }
+    }
+    result
 }
 
 fn safe_name(name: &str) -> String {

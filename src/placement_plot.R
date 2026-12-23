@@ -1,14 +1,24 @@
 
 # Read the window table next to this script, including when run from another directory.
 script_arg <- grep("^--file=", commandArgs(), value = TRUE)
-plot_dir <- if (length(script_arg)) {
-  dirname(normalizePath(sub("^--file=", "", script_arg[[1]])))
+script_path <- if (length(script_arg)) {
+  path <- sub("^--file=", "", script_arg[[1]])
+  if (!file.exists(path)) {
+    # Rscript can escape whitespace in the --file value it exposes.
+    path <- gsub("~+~", " ", path, fixed = TRUE)
+    path <- gsub("~t~", "\t", path, fixed = TRUE)
+    path <- gsub("~n~", "\n", path, fixed = TRUE)
+  }
+  normalizePath(path, mustWork = TRUE)
 } else {
-  getwd()
+  file.path(getwd(), "windows_plot-for-Haplotypes.R")
 }
+plot_dir <- dirname(script_path)
+prefix <- sub("windows_plot-for-Haplotypes[.]R$", "", basename(script_path))
+plot_file <- function(name) file.path(plot_dir, paste0(prefix, name))
 
 windows <- read.delim(
-  file.path(plot_dir, "HaplotypeTools_windows.tab"),
+  plot_file("HaplotypeTools_windows.tab"),
   colClasses = c("character", "numeric", "numeric", "numeric", "character", "character"),
   na.strings = character(), quote = "", comment.char = ""
 )
@@ -25,9 +35,19 @@ legend_columns <- min(length(legend_labels), max(1, floor(width / 1.5)))
 legend_columns <- max(1, min(legend_columns, floor(width * 12 / max(nchar(legend_labels)))))
 legend_rows <- ceiling(length(legend_labels) / legend_columns)
 
+# Give both drawing areas the same height after reserving room for the x-axis.
+track_height <- 0.84
+hap1_margins <- c(0.10, 0.90, 0.03, 0.25)
+hap2_margins <- c(0.92, 0.90, 0.03, 0.25)
+panel_heights <- c(
+  0.70 + 0.26 * legend_rows,
+  track_height + sum(hap1_margins[c(1, 3)]),
+  track_height + sum(hap2_margins[c(1, 3)])
+)
+
 pdf(
-  file.path(plot_dir, "windows_plot-for-Haplotypes.pdf"),
-  width = width, height = 3.65 + 0.26 * legend_rows,
+  plot_file("windows_plot-for-Haplotypes.pdf"),
+  width = width, height = sum(panel_heights),
   title = "Haplotype placement by reference window"
 )
 
@@ -44,7 +64,7 @@ if (genome_end == 0) {
   contig_names <- windows$Contig[contig_first]
   label_contigs <- contig_ends - contig_starts >= min(1000000, genome_end / 12)
 
-  layout(matrix(1:3, ncol = 1), heights = c(0.7 + 0.26 * legend_rows, 0.67, 1.72))
+  layout(matrix(1:3, ncol = 1), heights = panel_heights)
   par(mar = c(0, 0.5, 1.65, 0.5))
   plot.new()
   title(main = "Haplotype placement by reference window", line = 0.4, cex.main = 1.12)
@@ -64,19 +84,22 @@ if (genome_end == 0) {
     mtext(title_text, side = 2, line = 0.85, las = 1, cex = 0.85)
   }
 
-  par(mar = c(0.45, 4.5, 0.15, 1.25))
+  par(mai = hap1_margins)
   draw_track(windows$Hap1, "Hap1")
-  par(mar = c(5.65, 4.5, 0.05, 1.25))
+  par(mai = hap2_margins)
   draw_track(windows$Hap2, "Hap2")
   unit <- if (genome_end >= 1000000) 1000000 else 1
   ticks <- pretty(c(0, genome_end / unit), n = 6)
   ticks <- ticks[ticks >= 0 & ticks * unit <= genome_end]
   axis(1, at = ticks * unit, labels = format(ticks, trim = TRUE, scientific = FALSE), cex.axis = 0.8)
-  mtext(sprintf("Cumulative reference position (%s)", if (unit == 1) "bp" else "Mb"),
-        side = 1, line = 2.05, cex = 0.8)
-  axis(
-    1, at = ((contig_starts + contig_ends) / 2)[label_contigs],
-    labels = contig_names[label_contigs], tick = FALSE, line = 3.25, cex.axis = 0.74
-  )
+  if (any(label_contigs)) {
+    mtext(
+      contig_names[label_contigs],
+      at = ((contig_starts + contig_ends) / 2)[label_contigs],
+      side = 1, line = 2.05, cex = 0.74
+    )
+  }
+  mtext(sprintf("Genome Position (%s)", if (unit == 1) "bp" else "Mb"),
+        side = 1, line = 3.25, cex = 0.8)
 }
 invisible(dev.off())
