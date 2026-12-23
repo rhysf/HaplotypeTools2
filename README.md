@@ -1,8 +1,12 @@
-# HaplotypeTools2
+<p align="center">
+<img src="https://github.com/rhysf/HaplotypeTools/blob/main/resources/logo.png?raw=true" width="400" height="400" />
+</p>
 
 HaplotypeTools2 phases variants using aligned reads, finds regions phased across
 samples, writes haplotype FASTAs, identifies their nearest consensus genomes, and
-compares phased samples for candidate crossovers.
+compares phased samples for candidate crossovers. It is a rewrite of HaplotypeTools 
+in Rust, resulting in much faster run times, as well as combining individual scripts 
+into a single tool.
 
 ## Quick start
 
