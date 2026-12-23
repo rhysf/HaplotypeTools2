@@ -237,7 +237,7 @@ fn legacy_pid(pid: &str, contig: &str) -> bool {
 
 fn unphased(path: &Path) -> io::Error {
     invalid(format!(
-        "'{}' is not a HaplotypeTools-phased VCF. Run phase-vcf first or supply its final phased VCF.",
+        "'{}' is not a HaplotypeTools-phased VCF. Run HaplotypeTools phase first or supply its final phased VCF.",
         path.display()
     ))
 }

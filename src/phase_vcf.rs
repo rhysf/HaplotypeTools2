@@ -1,4 +1,4 @@
-use crate::args::{Args, HaplotypeToolsStep, SampleInput};
+use crate::args::{Args, SampleInput};
 use crate::assign_reads;
 use crate::logger::Logger;
 use crate::merge_vcf;
@@ -25,17 +25,17 @@ struct PreparedInput<'a> {
 
 pub fn run(
     args: &Args,
+    output_dir: &Path,
     vcf_list: &str,
     samples: &[SampleInput<'_>],
     logger: &Logger,
 ) -> io::Result<PathBuf> {
-    let output_dir = args.step_output_dir(HaplotypeToolsStep::PhaseVcf);
     let thresholds = Thresholds {
-        minimum_depth: args.min_read_depth,
-        cutoff_percent: args.cutoff_percent,
+        minimum_depth: args.phase.min_read_depth,
+        cutoff_percent: args.phase.cutoff_percent,
     };
     let inputs: Vec<_> = vcf_list.split(',').collect();
-    let work_dir = create_work_dir(&output_dir).map_err(|error| {
+    let work_dir = create_work_dir(output_dir).map_err(|error| {
         io::Error::new(
             error.kind(),
             format!(
@@ -63,8 +63,8 @@ pub fn run(
         })?;
 
         fs::create_dir_all(&directory)?;
-        let windows =
-            split_vcf(Path::new(vcf), &directory, args.window_size.get()).map_err(|error| {
+        let windows = split_vcf(Path::new(vcf), &directory, args.phase.window_size.get()).map_err(
+            |error| {
                 io::Error::new(
                     error.kind(),
                     format!(
@@ -73,7 +73,8 @@ pub fn run(
                         directory.display()
                     ),
                 )
-            })?;
+            },
+        )?;
         logger.information(&format!(
             "Wrote {} VCF window(s) from {vcf} to {}",
             windows.len(),
@@ -100,7 +101,7 @@ pub fn run(
         })
         .collect::<HashSet<_>>()
         .len();
-    let workers = args.threads.get().min(window_count);
+    let workers = args.phase.threads.get().min(window_count);
     let pool = (workers > 1)
         .then(|| ThreadPoolBuilder::new().num_threads(workers).build())
         .transpose()
@@ -145,7 +146,7 @@ pub fn run(
     let merged_suffix = if inputs.len() > 1 { "-merged" } else { "" };
     let stem = format!(
         "{basename}{merged_suffix}-HT-c-{}-m-{}-w-{}",
-        args.cutoff_percent, args.min_read_depth, args.window_size
+        args.phase.cutoff_percent, args.phase.min_read_depth, args.phase.window_size
     );
     let temporary_path = work_dir.join("phased.vcf.tmp");
     let temporary_report = work_dir.join("phase-summary.tmp");
@@ -181,7 +182,7 @@ pub fn run(
         (temporary_tally.as_path(), "-Tally-agree-disagree.tab"),
         (temporary_path.as_path(), ".vcf"),
     ];
-    let [report_path, tally_path, final_path] = publish_outputs(&output_dir, &stem, staged_outputs)
+    let [report_path, tally_path, final_path] = publish_outputs(output_dir, &stem, staged_outputs)
         .map_err(|error| {
             io::Error::new(
                 error.kind(),
@@ -192,7 +193,7 @@ pub fn run(
             )
         })?;
 
-    if args.keep_intermediates {
+    if args.phase.keep_intermediates {
         for (path, _) in staged_outputs {
             if let Err(error) = fs::remove_file(path) {
                 logger.warning(&format!(

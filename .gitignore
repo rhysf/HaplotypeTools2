@@ -17,4 +17,4 @@ target
 rustc-ice-*.txt
 
 # HT specific files
-haplotypetools_output/
+haplotypetools_output*/

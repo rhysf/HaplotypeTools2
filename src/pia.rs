@@ -1,4 +1,4 @@
-use crate::args::{Args, HaplotypeToolsStep};
+use crate::args::Args;
 use crate::logger::Logger;
 use crate::output_files::{create_work_dir, publish_outputs};
 use crate::read_vcf::PhasedInput;
@@ -13,6 +13,7 @@ type Coverage = BTreeMap<String, BTreeMap<u128, i64>>;
 
 pub fn run(
     args: &Args,
+    output_dir: &Path,
     reference: &Path,
     paths: &[&Path],
     logger: &Logger,
@@ -22,12 +23,18 @@ pub fn run(
         .map(|path| PhasedInput::open(path))
         .collect::<io::Result<Vec<_>>>()?;
 
-    let requested: HashSet<_> = args.pia_samples.iter().map(String::as_str).collect();
+    let requested: HashSet<_> = args
+        .pia
+        .selection
+        .pia_samples
+        .iter()
+        .map(String::as_str)
+        .collect();
     let available: HashSet<_> = inputs
         .iter()
         .flat_map(|input| input.samples.iter().map(String::as_str))
         .collect();
-    for sample in &args.pia_samples {
+    for sample in &args.pia.selection.pia_samples {
         if !available.contains(sample.as_str()) {
             return Err(invalid(format!(
                 "PIA sample '{sample}' is absent from the input VCF headers"
@@ -61,11 +68,10 @@ pub fn run(
         "selected"
     };
     let stem = format!("{basename}{multiple}-PIA");
-    let min_length = args.pia_min_length;
+    let min_length = args.pia.pia_min_length;
     let settings = format!("-c-{min_length}-s-{selection}");
 
-    let output_dir = args.step_output_dir(HaplotypeToolsStep::PhasedVcfToPia);
-    let work_dir = create_work_dir(&output_dir)?;
+    let work_dir = create_work_dir(output_dir)?;
     let any_tab = work_dir.join("pia-any.tab");
     let any_summary = work_dir.join("pia-any.summary");
     let all_tab = work_dir.join("pia-all.tab");
@@ -112,7 +118,7 @@ pub fn run(
             all_tab_path,
             all_summary_path,
         ] = publish_outputs(
-            &output_dir,
+            output_dir,
             &stem,
             [
                 (&any_tab, &format!("-p-1{settings}.tab")),

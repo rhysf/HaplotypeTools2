@@ -1,7 +1,8 @@
 # HaplotypeTools2
 
 HaplotypeTools2 phases variants using aligned reads, finds regions phased across
-samples, writes haplotype FASTAs, and identifies their nearest consensus genomes.
+samples, writes haplotype FASTAs, identifies their nearest consensus genomes, and
+compares phased samples for candidate crossovers.
 
 ## Quick start
 
@@ -16,25 +17,29 @@ cargo install --path . --locked
 Put `FastTree` on your PATH for placement and `Rscript` for PDF plots.
 You can also supply the FastTree executable with `--fasttree`.
 
-From the repository root, run all four steps on the bundled example.
+From the repository root, run phasing through placement on the bundled
+single-sample example.
 
 ```bash
-HaplotypeTools \
+HaplotypeTools all \
   -r examples/Hybrid-SA.vcf-chr1.fasta \
   -v examples/Hybrid-SA.vcf-chr1.vcf \
   -b examples/Hybrid-SA.vcf-chr1.bam \
   -n examples/Name_Type_Location_consensus_genomes.tab
 ```
 
-The default pipeline produces haplotype FASTAs. Adding `-n` runs placement
-on both PIA FASTA sets. Use `-s` with a comma-separated list to choose
-specific steps. Run `HaplotypeTools --help`
-for the full option list.
+`HaplotypeTools all` phases variants and produces haplotype FASTAs. Adding
+`-n` runs placement on both PIA FASTA sets. With two or more samples, the pipeline finishes with
+pairwise crossover analysis. The bundled example has one sample and skips
+Step 5. Run `HaplotypeTools` to list commands or
+`HaplotypeTools <command> --help` for command-specific options.
 
 ## Outputs
 
-`--output_dir` sets the parent directory (default `haplotypetools_output`).
-Each step uses the files produced earlier in the same run.
+`--output_dir` sets the output directory for the run (default
+`haplotypetools_output`). If that name already exists, the run uses the next
+available name, such as `haplotypetools_output2` or `haplotypetools_output3`.
+The step folders and filenames follow the same naming rules in each run.
 
 | Folder | Files |
 | --- | --- |
@@ -42,6 +47,7 @@ Each step uses the files produced earlier in the same run.
 | `haplotypetools_step2-phased-vcf-to-pia` | Region tables and summaries for Phased in Any (`-p-1`) and Phased in All (`-p-2`) |
 | `haplotypetools_step3-pia-to-fasta` | Paired `_1.fasta` and `_2.fasta` files for each sample and PIA table |
 | `haplotypetools_step4-haplotype-placer` | Alignments, Newick trees, and placement reports in a folder per FASTA pair. With `-r`, also a window table, R script, and PDF when `Rscript` is available |
+| `haplotypetools_step5-identify-crossovers` | Pairwise summary, shared markers, and candidate crossover intervals and classifications |
 
 The terminal prints the phasing summary and length histogram, both PIA
 summaries, and each nearest-relatives summary. Use `-k` to retain phasing
@@ -51,17 +57,17 @@ intermediates in the Step 1 folder's `tmp/` directory.
 
 ```bash
 # Phase variants using a coordinate-sorted BAM with a BAI or CSI index
-HaplotypeTools -s phase-vcf -v calls.vcf -b reads.bam -r reference.fasta
+HaplotypeTools phase -v calls.vcf -b reads.bam -r reference.fasta
 
 # Make both PIA tables from an existing HaplotypeTools-phased VCF
-HaplotypeTools -s phased-vcf-to-pia -v phased.vcf -r reference.fasta
+HaplotypeTools vcf2pia -v phased.vcf -r reference.fasta
 
 # Convert existing PIA tables and phased calls to haplotype FASTAs
-HaplotypeTools -s pia-to-fasta -v phased.vcf -r reference.fasta \
+HaplotypeTools pia2fa -v phased.vcf -r reference.fasta \
   -l phased-in-any.tab,phased-in-all.tab
 
 # Place existing paired haplotype FASTAs against consensus genomes
-HaplotypeTools -s haplotype-placer -n consensus.tsv \
+HaplotypeTools hp -n consensus.tsv \
   --haplotype-1 sample_1.fasta --haplotype-2 sample_2.fasta
 ```
 
@@ -85,3 +91,26 @@ HaplotypeTools -s haplotype-placer -n consensus.tsv \
   and plots. `--placer-window-size` sets the bin width (10,000 bp), and
   `--placer-plot-scale` sets the figure width scale (7000). A two-column
   name-and-clade table passed with `--placer-clades` enables clade summaries.
+
+## Identify crossovers (Step 5)
+
+Step 5 compares every sample pair. To run it on its own, supply at least two
+samples in one or more HaplotypeTools-phased VCFs. No BAM or reference FASTA
+is needed for standalone runs.
+
+```bash
+HaplotypeTools xo -v sample1.phased.vcf,sample2.phased.vcf
+HaplotypeTools xo -v multisample.phased.vcf
+```
+
+`HaplotypeTools all` uses the phased VCF produced in the same run. To run
+just phasing and crossover analysis, run `phase` first, then pass its
+output VCF to `xo`.
+
+`Pairwise-Summary.tab` maps the numbered pair folders to their sample names
+and source VCFs. Within each pair, `Phase-Positions-Refined.tab` reports
+one-based intervals between markers where the relative allele orientation
+switches inside overlapping phase groups. Switches less than 1,000 bp apart
+in the same overlap are labelled likely gene conversion. Other switches
+with at least three comparable markers on each side within 10,000 bp of
+the right marker are labelled meiosis candidates. The rest are unresolved.

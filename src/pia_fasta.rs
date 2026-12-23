@@ -1,4 +1,4 @@
-use crate::args::{Args, HaplotypeToolsStep};
+use crate::args::Args;
 use crate::logger::Logger;
 use crate::output_files::{create_work_dir, publish_outputs};
 use crate::read_fasta::read_fasta;
@@ -40,6 +40,7 @@ pub struct HaplotypePair {
 
 pub fn run(
     args: &Args,
+    output_dir: &Path,
     reference_path: &Path,
     vcfs: &[&Path],
     tables: &[&Path],
@@ -63,14 +64,13 @@ pub fn run(
         table.validate_spans(&reference)?;
     }
 
-    let selection = if args.fasta_samples.is_empty() {
-        &args.pia_samples
+    let selection = if args.fasta.fasta_samples.is_empty() {
+        &args.pia.selection.pia_samples
     } else {
-        &args.fasta_samples
+        &args.fasta.fasta_samples
     };
-    let samples = read_samples(vcfs, selection, &reference, args.fasta_include_indels)?;
-    let output_dir = args.step_output_dir(HaplotypeToolsStep::PiaToFasta);
-    let work_dir = create_work_dir(&output_dir)?;
+    let samples = read_samples(vcfs, selection, &reference, args.fasta.fasta_include_indels)?;
+    let work_dir = create_work_dir(output_dir)?;
     let result = (|| {
         let mut pairs = Vec::new();
         for (sample_index, sample) in samples.iter().enumerate() {
@@ -90,7 +90,7 @@ pub fn run(
                     format!("{basename}-sample-{}-{name}", sample_index + 1)
                 };
                 let [first_out, second_out] = publish_outputs(
-                    &output_dir,
+                    output_dir,
                     &stem,
                     [(&first, "_1.fasta"), (&second, "_2.fasta")],
                 )?;
@@ -345,8 +345,8 @@ fn write_pairs(
                             sample.name
                         ))
                     })?;
-                if hap1.len().min(hap2.len()) < args.fasta_min_length
-                    || (args.fasta_exclude_identical && hap1 == hap2)
+                if hap1.len().min(hap2.len()) < args.fasta.fasta_min_length
+                    || (args.fasta.fasta_exclude_identical && hap1 == hap2)
                 {
                     continue;
                 }

@@ -1,4 +1,4 @@
-use crate::args::{Args, HaplotypeToolsStep};
+use crate::args::Args;
 use crate::logger::Logger;
 use crate::newick::Tree;
 use crate::pia_fasta::HaplotypePair;
@@ -39,6 +39,7 @@ type Clades = BTreeMap<String, String>;
 
 pub fn run(
     args: &Args,
+    output_dir: &Path,
     pairs: &[HaplotypePair],
     manifest: &Path,
     reference: Option<&Path>,
@@ -46,7 +47,7 @@ pub fn run(
 ) -> io::Result<()> {
     let jobs = pairs
         .iter()
-        .map(|pair| read_regions(pair, args.placer_min_length))
+        .map(|pair| read_regions(pair, args.placer.placer_min_length))
         .collect::<io::Result<Vec<_>>>()?;
     let needed: HashSet<_> = jobs
         .iter()
@@ -54,7 +55,12 @@ pub fn run(
         .map(|region| region.contig.as_str())
         .collect();
     let genomes = read_consensus(manifest, &needed)?;
-    let clades = args.placer_clades.as_deref().map(read_clades).transpose()?;
+    let clades = args
+        .placer
+        .placer_clades
+        .as_deref()
+        .map(read_clades)
+        .transpose()?;
     for genome in &genomes {
         if clades
             .as_ref()
@@ -68,6 +74,7 @@ pub fn run(
     }
 
     let window_size = args
+        .placer
         .placer_window_size
         .map_or(10_000, std::num::NonZeroUsize::get);
     let window_lengths = if let Some(path) = reference {
@@ -84,15 +91,14 @@ pub fn run(
     let fasttree = if needed.is_empty() {
         None
     } else {
-        Some(fasttree_program(args.fasttree.as_deref())?)
+        Some(fasttree_program(args.placer.fasttree.as_deref())?)
     };
 
-    let root = args.step_output_dir(HaplotypeToolsStep::HaplotypePlacer);
-    fs::create_dir_all(&root)?;
+    fs::create_dir_all(output_dir)?;
     for (pair, regions) in pairs.iter().zip(&jobs) {
         let basename = pair.first.file_name().unwrap_or_default().to_string_lossy();
         let stem = basename.strip_suffix("_1.fasta").unwrap_or(&basename);
-        let output = create_output(&root, &format!("{stem}-placement"))?;
+        let output = create_output(output_dir, &format!("{stem}-placement"))?;
         let result = (|| {
             let mut placements = Vec::new();
             for region in regions {
@@ -104,7 +110,7 @@ pub fn run(
             let relatives = write_reports(&output, &placements, clades.as_ref())?;
             if let Some(lengths) = &window_lengths {
                 write_windows(&output, &placements, clades.as_ref(), window_size, lengths)?;
-                write_window_figure(&output, args.placer_plot_scale.get(), logger)?;
+                write_window_figure(&output, args.placer.placer_plot_scale.get(), logger)?;
             }
             Ok::<_, io::Error>(relatives)
         })();
