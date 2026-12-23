@@ -74,6 +74,12 @@ HaplotypeTools pia2fa -v phased.vcf -r reference.fasta \
 # Place existing paired haplotype FASTAs against consensus genomes
 HaplotypeTools hp -n consensus.tsv \
   --haplotype-1 sample_1.fasta --haplotype-2 sample_2.fasta
+
+# Make consensus genome assembly from VCF
+HaplotypeTools vcf2fa -v calls.vcf -r reference.fasta
+
+# Identify crossovers
+HaplotypeTools xo -v sample1.phased.vcf,sample2.phased.vcf
 ```
 
 - **Phasing.** Supply one BAM per VCF sample in VCF file and header order.
@@ -97,7 +103,7 @@ HaplotypeTools hp -n consensus.tsv \
   `--placer-plot-scale` sets the figure width scale (7000). A two-column
   name-and-clade table passed with `--placer-clades` enables clade summaries.
 
-## Identify crossovers (Step 5)
+## Identify crossovers
 
 Step 5 compares every sample pair. To run it on its own, supply at least two
 samples in one or more HaplotypeTools-phased VCFs. No BAM or reference FASTA
